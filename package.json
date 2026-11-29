@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc",
+    "test": "CEREBELLUM_ENV=test CEREBELLUM_TELEMETRY=false node --import tsx/esm --test test/*.test.ts",
     "mcp": "node dist/mcp/server.js",
     "cli": "node --import tsx/esm src/cli/index.ts",
     "dev:mcp": "node --import tsx/esm src/mcp/server.ts",
