@@ -44,7 +44,7 @@ export function registerSemanticSearch(server: McpServer) {
           const date = new Date(t.created_at).toLocaleDateString();
           const sim = t.similarity ? ` (${(t.similarity * 100).toFixed(0)}% match)` : '';
           return [
-            `[${i + 1}]${sim} — ${date} — ${m.type}`,
+            `[${i + 1}]${sim} — ${date} — ${m.type} — id ${t.id.slice(0, 8)}`,
             `  ${t.content}`,
             m.topics.length   ? `  topics:  ${m.topics.join(', ')}` : '',
             m.mentions.length ? `  people:  ${m.mentions.join(', ')}` : '',

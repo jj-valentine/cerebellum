@@ -30,7 +30,7 @@ export function registerListRecent(server: McpServer) {
           const m = t.metadata;
           const date = new Date(t.created_at).toLocaleString();
           return [
-            `[${i + 1}] ${date} — ${m.type}`,
+            `[${i + 1}] ${date} — ${m.type} — id ${t.id.slice(0, 8)}`,
             `  ${t.content}`,
             m.topics.length ? `  topics:  ${m.topics.join(', ')}` : '',
             m.mentions.length ? `  people:  ${m.mentions.join(', ')}` : '',
