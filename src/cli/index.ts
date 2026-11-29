@@ -9,6 +9,8 @@
  *   memo review --auto                 Auto-accept high-score, auto-drop noise
  *   memo web                           Inspect/force-synthesise/discard held web entries
  *   memo search "what was I thinking"  Semantic search
+ *   memo delete <id> [--yes]           Delete a thought (full id or unique prefix)
+ *   memo edit <id> "new text" [--yes]  Replace a thought's text (re-embeds, keeps type)
  *   memo recent [--days 7] [--limit 20]
  *   memo stats
  *   memo test <command>                Run any command against sandbox
@@ -26,8 +28,12 @@ if (_rawArgs[0] === 'test' && _rawArgs.length > 1) {
   process.argv.splice(2, 1); // remove 'test' so downstream sees the real command
 }
 
+import type { Thought } from '../types.js';
+
 const { cfg } = await import('../config.js');
-const { searchByEmbedding, listRecent, getStats, truncateTestTable } = await import('../db.js');
+const { searchByEmbedding, listRecent, getStats, truncateTestTable, getThoughtByIdOrPrefix, deleteById } = await import('../db.js');
+const { editThought } = await import('../capture.js');
+const { confirm } = await import('@inquirer/prompts');
 const { generateEmbedding } = await import('../embeddings.js');
 const { enqueue, readQueue } = await import('../gatekeeper/queue.js');
 const { evaluate } = await import('../gatekeeper/index.js');
@@ -61,6 +67,8 @@ cerebellum — personal second brain CLI
   memo review                      Review queued thoughts interactively
   memo web                         Inspect/force-synthesise/discard held entries
   memo search "query"              Semantic search
+  memo delete <id> [--yes]         Delete a thought (full id or unique prefix)
+  memo edit <id> "text" [--yes]    Replace a thought's text (re-embeds, keeps type)
   memo recent                      List recent thoughts (--days N  --limit N)
   memo stats                       Show thinking patterns
   memo seed <file.json>             Batch capture from JSON (via SEED_PIPELINE)
@@ -128,7 +136,7 @@ async function cmd_search(query: string, limit = 10) {
     const m    = t.metadata;
     const date = new Date(t.created_at).toLocaleDateString();
     const sim  = t.similarity ? ` (${(t.similarity * 100).toFixed(0)}%)` : '';
-    console.log(`[${i + 1}]${sim}  ${date}  ${m.type}`);
+    console.log(`[${i + 1}]${sim}  ${date}  ${m.type}  ${t.id.slice(0, 8)}`);
     console.log(`  ${t.content}`);
     if (m.topics.length)  console.log(`  topics:  ${m.topics.join(', ')}`);
     if (m.mentions.length)  console.log(`  people:  ${m.mentions.join(', ')}`);
@@ -150,7 +158,7 @@ async function cmd_recent(days = 7, limit = 20) {
   for (const [i, t] of thoughts.entries()) {
     const m    = t.metadata;
     const date = new Date(t.created_at).toLocaleString();
-    console.log(`[${i + 1}]  ${date}  ${m.type}`);
+    console.log(`[${i + 1}]  ${date}  ${m.type}  ${t.id.slice(0, 8)}`);
     console.log(`  ${t.content}`);
     if (m.topics.length)       console.log(`  topics:  ${m.topics.join(', ')}`);
     if (m.mentions.length)     console.log(`  people:  ${m.mentions.join(', ')}`);
@@ -191,6 +199,56 @@ async function cmd_stats() {
   }
 }
 
+// ─── delete / edit ────────────────────────────────────────────────────────────
+
+/** Ask before a destructive change; --yes skips the prompt (required without a TTY). */
+async function confirmOrYes(message: string, yes: boolean): Promise<boolean> {
+  if (yes) return true;
+  if (!process.stdin.isTTY) {
+    console.error('Refused: no terminal to confirm in. Pass --yes to run non-interactively.');
+    process.exit(1);
+  }
+  const proceed = await confirm({ message, default: false });
+  if (!proceed) console.log('  Aborted.');
+  return proceed;
+}
+
+function printThought(label: string, t: Thought) {
+  console.log(`${label}  ${t.id}  ${new Date(t.created_at).toLocaleDateString()}  ${t.metadata.type}  source: ${t.source}`);
+  console.log(`  ${t.content}`);
+  if (t.metadata.topics.length) console.log(`  topics:  ${t.metadata.topics.join(', ')}`);
+}
+
+/** Print a lookup or DB error as one line and exit 1, instead of a stack trace. */
+async function exitOnError(fn: () => Promise<void>) {
+  try {
+    await fn();
+  } catch (err) {
+    if (err instanceof Error && err.name === 'ExitPromptError') throw err;
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+}
+
+async function cmd_delete(idOrPrefix: string, yes: boolean) {
+  const thought = await getThoughtByIdOrPrefix(idOrPrefix);
+  printThought('\nThought', thought);
+  console.log();
+  if (!(await confirmOrYes('Delete this thought?', yes))) return;
+  await deleteById(thought.id);
+  console.log(`✓ Deleted ${thought.id}`);
+}
+
+async function cmd_edit(idOrPrefix: string, text: string, yes: boolean) {
+  const thought = await getThoughtByIdOrPrefix(idOrPrefix);
+  printThought('\nBefore', thought);
+  console.log(`\nNew text:\n  ${text.trim()}\n`);
+  if (!(await confirmOrYes('Save this edit?', yes))) return;
+  const { after } = await editThought(thought.id, text);
+  printThought('\nAfter ', after);
+  console.log(`\n✓ Edited ${after.id}`);
+}
+
 // ─── route ────────────────────────────────────────────────────────────────────
 
 try {
@@ -214,6 +272,19 @@ if (!command || command === 'help' || command === '--help' || command === '-h') 
   const limitFlag = args.indexOf('--limit');
   const limit     = limitFlag >= 0 ? parseIntSafe(args[limitFlag + 1], 10) : 10;
   await cmd_search(query, limit);
+
+} else if (command === 'delete') {
+  const yes  = args.includes('--yes') || args.includes('-y');
+  const rest = args.slice(1).filter(a => a !== '--yes' && a !== '-y');
+  if (rest.length !== 1) { console.error('Usage: memo delete <id> [--yes]'); process.exit(1); }
+  await exitOnError(() => cmd_delete(rest[0], yes));
+
+} else if (command === 'edit') {
+  const yes  = args.includes('--yes') || args.includes('-y');
+  const rest = args.slice(1).filter(a => a !== '--yes' && a !== '-y');
+  const text = rest.slice(1).join(' ');
+  if (!rest[0] || !text.trim()) { console.error('Usage: memo edit <id> "new text" [--yes]'); process.exit(1); }
+  await exitOnError(() => cmd_edit(rest[0], text, yes));
 
 } else if (command === 'recent') {
   const daysFlag  = args.indexOf('--days');

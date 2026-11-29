@@ -81,6 +81,69 @@ export async function deleteBySource(sourcePrefix: string): Promise<number> {
   return data?.length ?? 0;
 }
 
+const ID_PREFIX_MIN = 4;
+
+function hexToUuid(hex: string): string {
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * Look up one thought by full id or unique id prefix (e.g. the 8 chars search shows).
+ * Throws if nothing matches or the prefix matches more than one thought.
+ */
+export async function getThoughtByIdOrPrefix(idOrPrefix: string): Promise<Thought> {
+  const hex = idOrPrefix.trim().toLowerCase().replace(/-/g, '');
+  if (!/^[0-9a-f]+$/.test(hex) || hex.length < ID_PREFIX_MIN || hex.length > 32) {
+    throw new Error(`Invalid id "${idOrPrefix}": use a full id or a hex prefix of at least ${ID_PREFIX_MIN} characters`);
+  }
+
+  // uuid columns don't support LIKE, so a prefix becomes the range prefix000… to prefixfff…
+  const { data, error } = await supabase
+    .from(TABLE)
+    .select(THOUGHT_COLUMNS)
+    .gte('id', hexToUuid(hex.padEnd(32, '0')))
+    .lte('id', hexToUuid(hex.padEnd(32, 'f')))
+    .limit(2);
+
+  if (error) throw new Error(`DB lookup failed: ${error.message}`);
+  if (!data?.length) throw new Error(`No thought matches id "${idOrPrefix}"`);
+  if (data.length > 1) {
+    throw new Error(`Id prefix "${idOrPrefix}" matches more than one thought (${data.map(t => t.id).join(', ')}); use more characters`);
+  }
+  return data[0] as Thought;
+}
+
+export async function deleteById(id: string): Promise<Thought> {
+  const { data, error } = await supabase
+    .from(TABLE)
+    .delete()
+    .eq('id', id)
+    .select(THOUGHT_COLUMNS);
+
+  if (error) throw new Error(`DB delete failed: ${error.message}`);
+  if (!data?.length) throw new Error(`No thought with id ${id}`);
+  return data[0] as Thought;
+}
+
+/** Replace a thought's content-derived fields. id, created_at and source are untouched. */
+export async function updateContentById(
+  id: string,
+  content: string,
+  embedding: number[],
+  metadata: ThoughtMetadata,
+  embeddingModel: string,
+): Promise<Thought> {
+  const { data, error } = await supabase
+    .from(TABLE)
+    .update({ content, embedding: `[${embedding.join(',')}]`, metadata, embedding_model: embeddingModel })
+    .eq('id', id)
+    .select(THOUGHT_COLUMNS);
+
+  if (error) throw new Error(`DB update failed: ${error.message}`);
+  if (!data?.length) throw new Error(`No thought with id ${id}`);
+  return data[0] as Thought;
+}
+
 export async function getStats(): Promise<{
   total: number;
   by_type: Record<string, number>;
