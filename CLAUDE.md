@@ -22,6 +22,7 @@ npm run build          # compile TypeScript
 npm run mcp            # start MCP server
 npm run cli -- "text"  # capture a thought
 npm run cli -- search "query"  # search thoughts
+npm test               # integration tests against the sandbox (run schema/test-sandbox.sql once first)
 ```
 
 ## Key files
